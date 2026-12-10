@@ -1,0 +1,16 @@
+/build/
+/.signing/
+/.backup/
+*.apk
+*.apk.idsig
+*.aab
+*.jks
+*.keystore
+*.p12
+*.pfx
+*.key
+.env
+.env.*
+!.env.example
+key.properties
+jianzhang-v1.json*

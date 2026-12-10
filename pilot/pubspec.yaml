@@ -1,0 +1,17 @@
+name: jianzhang_pilot
+publish_to: none
+version: 1.28.0+32
+environment:
+  sdk: '>=3.13.5 <4.0.0'
+dependencies:
+  flutter:
+    sdk: flutter
+  flutter_localizations:
+    sdk: flutter
+  prism_ui:
+    path: vendor/prism_ui
+dev_dependencies:
+  flutter_test:
+    sdk: flutter
+flutter:
+  uses-material-design: true
