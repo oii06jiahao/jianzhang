@@ -30,7 +30,25 @@
       if (index < 0) book.entries.push(entry);
       else {
         const original = book.entries[index];
+        if (original.importKey !== undefined) entry.importKey = original.importKey;
         if (original.auto !== undefined) entry.auto = original.auto;
+        const link = original.aaSettlement !== undefined ? 'aaSettlement'
+          : original.aaAdvance !== undefined ? 'aaAdvance' : null;
+        if (link) {
+          if (entry.type !== original.type || entry.date !== original.date || entry.cents !== original.cents) {
+            throw Error('AA 账目的类型、日期和金额由原记录决定');
+          }
+          entry[link] = original[link];
+          if (link === 'aaAdvance' && entry.category !== original.category) {
+            for (const record of [...book.groups, ...(book.aaEntries ?? [])]) {
+              const bill = record.bills.find(row => row.id === entry.aaAdvance);
+              if (bill) {
+                bill.category = entry.category;
+                break;
+              }
+            }
+          }
+        }
         book.entries[index] = entry;
       }
     });
@@ -50,6 +68,7 @@
 
   function postSchedules(book, day) {
     for (const schedule of book.schedules) {
+      if (book.entries.length >= rules.ENTRY_LIMIT) break;
       if (!schedule.enabled) continue;
       const date = dueDate(schedule, day);
       if (schedule.last && schedule.last >= date) continue;
@@ -156,11 +175,13 @@
         if (!this.canUndo) return false;
         return commit(undo.book);
       },
-      import(next, hash, expectedRevision, exportedRevision) {
+      import(next, hash, expectedRevision, exportedRevision, prepare) {
         if (imports.includes(hash)) return false;
         if (expectedRevision !== revision) throw Error('账本已更新，请重新预览');
         if (!this.pristine && exportedRevision !== revision) throw Error('请先导出当前账本');
-        return commit(copy(next), [...imports, hash]);
+        const imported = copy(next);
+        prepare?.(imported);
+        return commit(imported, [...imports, hash]);
       },
       export() { return JSON.stringify({ app: backupId, format: 1, book }, null, 2); },
     };
@@ -176,8 +197,9 @@
     return amounts;
   }
 
-  function settlements(group) {
-    return rules.settlements(group).map(payment => ({ ...payment, cents: Math.min(payment.cents, max) }));
+  function settlements(group, billId) {
+    const payments = billId == null ? rules.settlements(group) : rules.feeSettlements(group, billId);
+    return payments.map(payment => ({ ...payment, cents: Math.min(payment.cents, max) }));
   }
 
   const core = { max, copy, today, decimal, applyEntryPreset, saveEntry, shiftMonth, dueDate, postSchedules, deleteSchedule,

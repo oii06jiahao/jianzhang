@@ -2,21 +2,23 @@ import test from 'node:test';
 import assert from 'node:assert/strict';
 import rules from '../shared/ledger/ledger-rules.js';
 
-test('new books seed the expanded 16 expense and 6 income categories', () => {
+test('new books seed 22 expense and 11 income categories', () => {
   const book = rules.empty();
   const expense = book.categories.filter(category => category.type === 'expense');
   const income = book.categories.filter(category => category.type === 'income');
-  assert.equal(expense.length, 16);
-  assert.equal(income.length, 6);
+  assert.equal(expense.length, 22);
+  assert.equal(income.length, 11);
   assert.deepEqual(
     expense.map(category => category.name),
     ['餐饮', '交通', '购物', '居住', '娱乐', '医疗健康',
       '日用百货', '服饰美容', '通讯网络', '教育学习', '人情往来',
-      '旅行出游', '运动健身', '数码电器', '宠物', '其他支出'],
+      '旅行出游', '运动健身', '数码电器', '宠物', '其他支出',
+      '服务', '生活缴费', '保险', '公益', '发红包', '款项退还'],
   );
   assert.deepEqual(
     income.map(category => category.name),
-    ['工资', '奖金', '兼职', '理财收益', '红包礼金', '其他收入'],
+    ['工资', '奖金', '兼职', '理财收益', '红包礼金', '其他收入',
+      '生意', '收转账', '商家转账', '退款', '人情收入'],
   );
 });
 

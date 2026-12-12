@@ -3,8 +3,10 @@ import 'package:prism_ui/icons/icons.dart';
 import 'package:prism_ui/prism_ui.dart' as prism;
 
 import 'account_icons.dart';
+import 'bill_import_page.dart';
 import 'budget_status.dart';
 import 'ledger.dart';
+import 'ledger_colors.dart';
 import 'ledger_icons.dart';
 import 'page_ui.dart';
 
@@ -42,17 +44,19 @@ const _labels = {
   'budget': ('预算', LedgerIcons.stats),
   'accounts': ('账户', LedgerIcons.card),
   'categories': ('分类', LedgerIcons.grid),
+  'aaDisplay': ('关联账本', LedgerIcons.aa),
   'entryPresets': ('习惯预设', LedgerIcons.preset),
   'schedules': ('定期收支', LedgerIcons.clock),
   'glass': ('液态玻璃', LedgerIcons.drop),
   'status': ('顶栏状态', LedgerIcons.spark),
   'backup': ('备份', LedgerIcons.receipt),
+  'import': ('导入账目', LedgerIcons.income),
 };
 const _groups = [
-  ('记账', ['budget', 'accounts', 'categories']),
+  ('记账', ['budget', 'accounts', 'categories', 'aaDisplay']),
   ('效率', ['entryPresets', 'schedules']),
   ('外观', ['appearance', 'glass', 'status']),
-  ('数据', ['backup']),
+  ('数据', ['import', 'backup']),
 ];
 const _entryTypes = [('expense', '支出'), ('income', '收入'), ('transfer', '转账')];
 const _settingIconSize = 22.0;
@@ -69,6 +73,11 @@ const _statusIcons = [
   ('heart', '爱心'),
   ('clock', '时钟'),
   ('check', '完成'),
+];
+const _medalLevels = [
+  (BudgetStanding.steady, '累计支出未超过当前预算进度'),
+  (BudgetStanding.balanced, '支出不超过进度额度的 90%，且已到 7 日、至少 3 天有支出记录'),
+  (BudgetStanding.saver, '支出不超过进度额度的 75%，且已到 7 日、至少 3 天有支出记录'),
 ];
 const statusIcons = {
   'spark': LedgerIcons.spark,
@@ -158,15 +167,200 @@ class _GlassSetting extends StatelessWidget {
   );
 }
 
-void openSettings(BuildContext context, LedgerSession session, String kind) {
+Future<void> openSettings(
+  BuildContext context,
+  LedgerSession session,
+  String kind,
+) async {
   final ledger = session.value;
   if (ledger == null || ledger.fault) return;
-  prism.BaseNavigator.push<void>(
+  if (kind == 'import') {
+    await prism.BaseNavigator.push<void>(
+      context,
+      BillImportPage(session: session),
+    );
+    return;
+  }
+  if (kind == 'aaDisplay') {
+    await _editAaDisplay(context, session, ledger.aaDisplay);
+    return;
+  }
+  await prism.BaseNavigator.push<void>(
     context,
     kind == 'status'
         ? _StatusForm(session: session, ledger: ledger)
         : _SettingsDetail(session: session, kind: kind),
   );
+}
+
+Future<void> _editAaDisplay(
+  BuildContext context,
+  LedgerSession session,
+  AaDisplay display,
+) async {
+  var titleMode = display.titleMode;
+  var dateMode = display.dateMode;
+  var groupMode = display.groupMode;
+  var showOrigin = display.showOrigin;
+  await showEditor(
+    context,
+    title: '关联账本',
+    fields: (page, refresh) => Column(
+      crossAxisAlignment: CrossAxisAlignment.stretch,
+      children: [
+        section(page, '预览', [
+          Padding(
+            padding: const EdgeInsets.fromLTRB(8, 4, 8, 0),
+            child: _AaArchivePreview(
+              display: AaDisplay({
+                'titleMode': titleMode,
+                'dateMode': dateMode,
+                'groupMode': groupMode,
+                'showOrigin': showOrigin,
+              }),
+            ),
+          ),
+        ]),
+        roundedGroup(page, [
+          choice(
+            '归档分组',
+            groupMode,
+            const [
+              ('cash', '按入账日期'),
+              ('billDate', '按 AA 原账日期'),
+              ('bill', '按 AA 账单'),
+            ],
+            (value) {
+              groupMode = value;
+              refresh();
+            },
+          ),
+          choice(
+            '账目名称',
+            titleMode,
+            const [('ledger', '备注优先'), ('bill', 'AA 账单名称'), ('flow', '收付款说明')],
+            (value) {
+              titleMode = value;
+              refresh();
+            },
+          ),
+          choice(
+            '日期说明',
+            dateMode,
+            const [
+              ('none', '隐藏日期说明'),
+              ('cash', '显示入账日期'),
+              ('bill', '显示 AA 原账日期'),
+              ('both', '显示两种日期'),
+            ],
+            (value) {
+              dateMode = value;
+              refresh();
+            },
+          ),
+          choice(
+            '来源文字',
+            showOrigin ? 'yes' : 'no',
+            const [('yes', '显示'), ('no', '隐藏')],
+            (value) {
+              showOrigin = value == 'yes';
+              refresh();
+            },
+          ),
+        ]),
+        const SizedBox(height: 8),
+        Padding(
+          padding: const EdgeInsets.symmetric(horizontal: 12),
+          child: rowSubtitle('归档分组仅用于账本浏览，统计按实际入账日期计算。'),
+        ),
+      ],
+    ),
+    save: () => session.mutate('setting', {
+      'kind': 'aaDisplay',
+      'titleMode': titleMode,
+      'dateMode': dateMode,
+      'groupMode': groupMode,
+      'showOrigin': showOrigin,
+    }),
+  );
+}
+
+class _AaArchivePreview extends StatelessWidget {
+  const _AaArchivePreview({required this.display});
+  final AaDisplay display;
+  static const _entries = [
+    {
+      'id': 3,
+      'type': 'income',
+      'note': '小林回款',
+      'date': '2026-12-10',
+      'cents': 3800,
+      'aaSettlement': 31,
+    },
+    {
+      'id': 2,
+      'type': 'expense',
+      'note': '午餐',
+      'date': '2026-12-10',
+      'cents': 2200,
+    },
+    {
+      'id': 1,
+      'type': 'expense',
+      'note': '聚餐垫付',
+      'date': '2026-12-08',
+      'cents': 7600,
+      'aaAdvance': 21,
+    },
+  ];
+
+  static AaOrigin? _origin(Record row) {
+    if (row['aaSettlement'] == null && row['aaAdvance'] == null) return null;
+    final refund = row['aaSettlement'] != null;
+    return (
+      label: refund ? 'AA 结清' : 'AA 垫付',
+      title: refund ? '收到小林结清' : '周末聚餐',
+      group: '周末聚餐',
+      billTitle: '周末聚餐',
+      billDate: '2026-12-08',
+      singleId: 10,
+    );
+  }
+
+  @override
+  Widget build(BuildContext context) => Column(
+    key: const ValueKey('aa-archive-preview'),
+    crossAxisAlignment: CrossAxisAlignment.stretch,
+    children: [
+      for (final group in display.archiveGroups(_entries, _origin)) ...[
+        Padding(
+          padding: const EdgeInsets.fromLTRB(8, 7, 8, 4),
+          child: rowSubtitle(group.title, maxLines: 1),
+        ),
+        for (final row in group.rows)
+          RowLine(show: row != group.rows.first, child: _row(context, row)),
+      ],
+    ],
+  );
+
+  Widget _row(BuildContext context, Record row) {
+    final origin = _origin(row);
+    final note = row['note'] as String;
+    final income = row['type'] == 'income';
+    final cents = row['cents'] as int;
+    return rowAction(
+      title: origin == null ? note : display.titleFor(origin, row, note),
+      subtitle: origin == null ? null : display.subtitleFor(origin, row),
+      leading: GlyphIcon(
+        origin == null ? LedgerIcons.category('e0') : LedgerIcons.aa,
+        size: 17,
+      ),
+      trailing: Text(
+        income ? '+${moneyText(cents)}' : moneyText(-cents),
+        style: TextStyle(color: amountColor(context, row['type'] as String)),
+      ),
+    );
+  }
 }
 
 class _SettingsDetail extends StatelessWidget {
@@ -206,9 +400,19 @@ class _SettingsDetail extends StatelessWidget {
           subtitle: kind == 'schedules'
               ? '每月 ${row['day']} 日 · ${row['enabled'] == true ? typeNames[row['type']] : '已暂停'}'
               : null,
-          trailing: kind == 'accounts'
-              ? Text(moneyText(ledger.balance(row['id'] as String)))
-              : null,
+          trailing: switch (kind) {
+            'accounts' => amountTextWidget(
+              context,
+              ledger.balance(row['id'] as String),
+              type: ledger.balance(row['id'] as String) < 0 ? 'expense' : null,
+            ),
+            'schedules' when row['enabled'] == true => amountTextWidget(
+              context,
+              row['cents'] as int,
+              type: row['type'] as String?,
+            ),
+            _ => null,
+          },
           onTap: () => _editSetting(context, session, kind, row),
         ),
       );
@@ -245,6 +449,23 @@ class _SettingsDetail extends StatelessWidget {
             ]),
         ],
         'backup' => [_BackupSettings(session: session)],
+        'entryPresets' => [
+          roundedGroup(context, [
+            rowAction(
+              title: '录入默认值',
+              leading: const GlyphIcon(
+                LedgerIcons.settings,
+                size: _settingIconSize,
+              ),
+              onTap: () => _editEntryDefaults(context, session, ledger),
+            ),
+          ]),
+          const SizedBox(height: 16),
+          section(context, '综合预设', [
+            if (ledger.rows(kind).isEmpty) rowAction(title: '暂无综合预设'),
+            for (final row in ledger.rows(kind)) item(row),
+          ]),
+        ],
         _ => [
           roundedGroup(context, [
             if (ledger.rows(kind).isEmpty) rowAction(title: '暂无$title'),
@@ -293,6 +514,69 @@ class _SettingsDetail extends StatelessWidget {
       'id': id,
       'name': title,
       'cents': value,
+    }),
+  );
+}
+
+void _editEntryDefaults(
+  BuildContext context,
+  LedgerSession session,
+  Ledger ledger,
+) {
+  final defaults = ledger.book['entryDefaults'] as Record? ?? const {};
+  var type = defaults['type'] as String? ?? 'expense';
+  var account = defaults['account'] as String? ?? '';
+  var category = defaults['category'] as String? ?? '';
+  showEditor(
+    context,
+    title: '录入默认值',
+    fields: (page, update) => roundedGroup(page, [
+      choice('默认类型', type, _entryTypes, (value) {
+        if (value == type) return;
+        type = value;
+        category = '';
+        update();
+      }, glyph: LedgerIcons.transfer),
+      choice(
+        '默认账户',
+        account,
+        [
+          ('', '自动'),
+          for (final entry in ledger.names('accounts').entries)
+            (entry.key, entry.value),
+        ],
+        (value) {
+          account = value;
+          update();
+        },
+        glyph: LedgerIcons.card,
+        optionGlyph: accountGlyph,
+      ),
+      if (type != 'transfer')
+        choice(
+          '默认分类',
+          category,
+          [
+            ('', '自动'),
+            for (final row
+                in ledger
+                    .rows('categories')
+                    .where((row) => row['type'] == type))
+              (row['id'] as String, row['name'] as String),
+          ],
+          (value) {
+            category = value;
+            update();
+          },
+          glyph: LedgerIcons.grid,
+          optionGlyph: LedgerIcons.category,
+        ),
+    ]),
+    save: () => session.mutate('setting', {
+      'kind': 'entryDefaults',
+      'type': type,
+      'account': account,
+      'category': category,
     }),
   );
 }
@@ -469,6 +753,7 @@ class _StatusFormState extends State<_StatusForm> {
       widget.ledger.book['headerStatus'] as Record? ?? const {};
   late String mode = settings['mode'] as String? ?? 'page';
   late String icon = settings['icon'] as String? ?? 'spark';
+  late String textColor = settings['color'] as String? ?? 'auto';
   late final text = TextEditingController(text: settings['text'] as String?);
   var _saving = false;
   var _saved = false;
@@ -493,6 +778,7 @@ class _StatusFormState extends State<_StatusForm> {
         'mode': mode,
         'icon': icon,
         'text': text.text,
+        'color': textColor,
       });
       if (result == null) throw StateError('另一项账本操作正在进行');
       if (!mounted) return;
@@ -516,11 +802,13 @@ class _StatusFormState extends State<_StatusForm> {
     final budget = mode == 'medal'
         ? BudgetStatus.forMonth(widget.ledger, DateTime.now())
         : null;
+    final medalColor = budget == null
+        ? null
+        : budgetStandingColor(context, budget.standing);
     final count = widget.ledger
         .rows('entries')
         .where((entry) => (entry['date'] as String).startsWith(thisMonth))
         .length;
-    final color = prism.Theme.of(context).colorScheme;
     final preview = switch (mode) {
       'custom' => text.text.trim().isEmpty ? '状态文字' : text.text.trim(),
       'medal' => budget!.standing.title,
@@ -547,9 +835,13 @@ class _StatusFormState extends State<_StatusForm> {
                   'custom' => statusIcons[icon],
                   'medal' when budget?.standing.level != null =>
                     LedgerIcons.medal,
-                  'medal' => LedgerIcons.stats,
+                  'medal' => LedgerIcons.info,
                   _ => null,
                 },
+                statusColor: mode == 'custom'
+                    ? statusTextColor(context, textColor)
+                    : medalColor,
+                statusGlyphColor: medalColor,
               ),
             ),
           ),
@@ -575,35 +867,47 @@ class _StatusFormState extends State<_StatusForm> {
               ),
             ),
           ]),
-          section(context, '勋章等级', [
-            for (final (standing, description) in const [
-              (BudgetStanding.steady, '累计支出未超过当前预算进度'),
-              (BudgetStanding.balanced, '支出不超过进度额度的 90%，且已到 7 日、至少 3 天有支出记录'),
-              (BudgetStanding.saver, '支出不超过进度额度的 75%，且已到 7 日、至少 3 天有支出记录'),
-            ])
-              rowAction(
-                title: standing.title,
-                subtitle: description,
-                leading: const GlyphIcon(
-                  LedgerIcons.medal,
-                  size: _settingIconSize,
+          section(
+            context,
+            '勋章等级',
+            [
+              for (final (standing, _) in _medalLevels)
+                rowAction(
+                  title: standing.title,
+                  leading: GlyphIcon(
+                    LedgerIcons.medal,
+                    size: _settingIconSize,
+                    color: budgetStandingColor(context, standing),
+                  ),
+                  trailing: budget.standing == standing
+                      ? const GlyphIcon(LedgerIcons.check, size: 18)
+                      : null,
                 ),
-                trailing: budget.standing == standing
-                    ? const GlyphIcon(LedgerIcons.check, size: 18)
-                    : null,
+            ],
+            headingAction: prism.IconButton(
+              tooltip: '勋章等级说明',
+              style: const prism.ButtonStyle(fixedSize: Size.square(32)),
+              icon: const GlyphIcon(LedgerIcons.alert, size: 18, fill: 0),
+              onPressed: () => chooseAction<bool>(
+                context,
+                title: '勋章等级说明',
+                detail: _medalLevels
+                    .map((level) => '${level.$1.title}\n${level.$2}')
+                    .join('\n\n'),
+                actions: const [(true, '知道了')],
               ),
-          ]),
+            ),
+          ),
         ],
         if (mode == 'custom') ...[
           const SizedBox(height: 18),
-          section(context, '状态内容', [
+          section(context, '状态文字', [
             Padding(
               padding: const EdgeInsets.fromLTRB(12, 12, 12, 4),
               child: prism.TextField(
                 key: const ValueKey('status-text'),
                 controller: text,
                 maxLength: 28,
-                decoration: const prism.InputDecoration(hintText: '状态文字'),
                 buildCounter: (
                   _, {
                   required currentLength,
@@ -613,39 +917,19 @@ class _StatusFormState extends State<_StatusForm> {
                 onChanged: (_) => setState(() {}),
               ),
             ),
-            Padding(
-              padding: const EdgeInsets.symmetric(horizontal: 12, vertical: 10),
-              child: Wrap(
-                spacing: 8,
-                runSpacing: 6,
-                children: [
-                  for (final (key, title) in _statusIcons)
-                    Semantics(
-                      selected: icon == key,
-                      child: prism.Card(
-                        isSelected: icon == key,
-                        fillsSelection: true,
-                        onPressed: () => setState(() => icon = key),
-                        padding: EdgeInsets.zero,
-                        child: prism.Tooltip(
-                          message: title,
-                          child: SizedBox.square(
-                            dimension: 44,
-                            child: Center(
-                              child: GlyphIcon(
-                                statusIcons[key]!,
-                                size: 20,
-                                color: icon == key
-                                    ? color.onPrimary
-                                    : color.onSurfaceVariant,
-                              ),
-                            ),
-                          ),
-                        ),
-                      ),
-                    ),
-                ],
-              ),
+            choice(
+              '状态图标',
+              icon,
+              _statusIcons,
+              (value) => setState(() => icon = value),
+              glyph: statusIcons[icon],
+              optionGlyph: (value) => statusIcons[value]!,
+            ),
+            choice(
+              '文字颜色',
+              textColor,
+              statusTextColors,
+              (value) => setState(() => textColor = value),
             ),
           ]),
         ],
@@ -695,7 +979,8 @@ class _BackupSettingsState extends State<_BackupSettings> {
     if (!mounted) return;
     final counts =
         '${preview['entries']} 笔账目 · ${preview['accounts']} 个账户\n'
-        '${preview['groups']} 个 AA 账单组 · ${preview['settled']} 条结清记录';
+        '${preview['aaEntries'] ?? 0} 笔 AA 账目 · ${preview['settled']} 条结清记录'
+        '${(preview['groups'] as int? ?? 0) > 0 ? '\n${preview['groups']} 个历史账单组' : ''}';
     final overwrite = preview['overwrite'] == true;
     if (await confirm(
               context,

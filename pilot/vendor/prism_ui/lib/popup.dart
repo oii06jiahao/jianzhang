@@ -1396,6 +1396,7 @@ class PopupAnchor extends StatefulWidget {
     required this.popupBuilder,
     this.placement = PopupPlacement.overAnchorEnd,
     this.bare = false,
+    this.onOpen,
   });
 
   final Widget Function(PopupOpen open) targetBuilder;
@@ -1406,6 +1407,9 @@ class PopupAnchor extends StatefulWidget {
 
   /// Whether the target shows no surface of its own at rest, as a bar's title.
   final bool bare;
+
+  /// Called before the popup route takes focus.
+  final VoidCallback? onOpen;
 
   @override
   State<PopupAnchor> createState() => _PopupAnchorState();
@@ -1571,6 +1575,7 @@ class _PopupAnchorState extends State<PopupAnchor> {
     if (_route != null) {
       return;
     }
+    widget.onOpen?.call();
     final snapshot = ValueNotifier<ui.Image?>(null);
     final route = _route = AnchoredPopupRoute<void>(
       barrierLabel: UiLocalizations.of(context).close,

@@ -36,6 +36,24 @@ kotlin {
     jvmToolchain(17)
 }
 
+androidComponents {
+    finalizeDsl { config ->
+        val arm64Only = providers.gradleProperty("target-platform").orNull == "android-arm64"
+        val splitByAbi = providers.gradleProperty("split-per-abi").orNull == "true"
+        if (arm64Only && !splitByAbi) {
+            config.defaultConfig.ndk.abiFilters.apply {
+                clear()
+                add("arm64-v8a")
+            }
+        }
+    }
+}
+
+dependencies {
+    implementation("com.google.mlkit:text-recognition-chinese:16.0.1")
+    implementation("net.lingala.zip4j:zip4j:2.11.6")
+}
+
 flutter {
     source = "../.."
 }

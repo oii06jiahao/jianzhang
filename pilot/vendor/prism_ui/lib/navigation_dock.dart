@@ -21,6 +21,8 @@ import 'package:flutter/widgets.dart';
 
 import 'liquid_glass.dart';
 
+part 'floating_dock_button.dart';
+
 const double _barHeight = 62;
 const double _barPadding = 4;
 const double _edgeMargin = 21;

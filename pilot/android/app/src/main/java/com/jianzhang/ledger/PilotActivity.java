@@ -33,6 +33,7 @@ public final class PilotActivity extends FlutterActivity {
     private WebView rules;
     private MethodChannel channel;
     private LedgerFiles files;
+    private EntrySound entrySound;
     private boolean ready;
     private boolean failed;
     private static final int READ_BACKUP = 41;
@@ -44,6 +45,11 @@ public final class PilotActivity extends FlutterActivity {
     public void configureFlutterEngine(FlutterEngine engine) {
         super.configureFlutterEngine(engine);
         files = new LedgerFiles(getFilesDir());
+        try {
+            entrySound = new EntrySound(this);
+        } catch (RuntimeException ignored) {
+            // Audio is optional. The ledger must still start if playback is unavailable.
+        }
         channel = new MethodChannel(engine.getDartExecutor().getBinaryMessenger(), "jianzhang/ledger");
         channel.setMethodCallHandler(this::onLedgerCall);
         rules = new WebView(this);
@@ -68,6 +74,28 @@ public final class PilotActivity extends FlutterActivity {
     }
 
     private void onLedgerCall(MethodCall call, MethodChannel.Result result) {
+        if ("playEntrySound".equals(call.method)) {
+            try {
+                if (entrySound != null) entrySound.play();
+            } catch (RuntimeException ignored) {
+                // Device audio state can change between saving and playing.
+            }
+            result.success(null);
+            return;
+        }
+        if ("readBillFile".equals(call.method)) {
+            new Thread(() -> {
+                try {
+                    Object documents = BillImportFiles.read(getCacheDir(), call.argument("path"), call.argument("password"));
+                    runOnUiThread(() -> result.success(documents));
+                } catch (BillImportFiles.ReadError error) {
+                    runOnUiThread(() -> result.error(error.code, error.getMessage(), null));
+                } catch (IOException | RuntimeException error) {
+                    runOnUiThread(() -> result.error("billFile", "无法读取账单文件，请选择平台原始导出的文件", null));
+                }
+            }, "flutter-bill-import").start();
+            return;
+        }
         if ("readBackup".equals(call.method) || "writeBackup".equals(call.method)) {
             chooseBackup("writeBackup".equals(call.method), call.arguments(), result);
             return;
@@ -174,6 +202,12 @@ public final class PilotActivity extends FlutterActivity {
         @JavascriptInterface public boolean writeAppearance(String value) {
             return getSharedPreferences("flutter-ui", MODE_PRIVATE).edit().putString("appearance", value).commit();
         }
+        @JavascriptInterface public String readEntryPosition() {
+            return getSharedPreferences("flutter-ui", MODE_PRIVATE).getString("entry-position", "[1,1]");
+        }
+        @JavascriptInterface public boolean writeEntryPosition(String value) {
+            return getSharedPreferences("flutter-ui", MODE_PRIVATE).edit().putString("entry-position", value).commit();
+        }
         @JavascriptInterface public String fingerprint(String value) {
             try {
                 byte[] digest = MessageDigest.getInstance("SHA-256").digest(value.getBytes(StandardCharsets.UTF_8));
@@ -195,6 +229,10 @@ public final class PilotActivity extends FlutterActivity {
     @Override
     public void cleanUpFlutterEngine(FlutterEngine engine) {
         channel.setMethodCallHandler(null);
+        if (entrySound != null) {
+            entrySound.close();
+            entrySound = null;
+        }
         failed = true;
         flushPending();
         rules.destroy();

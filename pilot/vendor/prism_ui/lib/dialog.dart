@@ -359,6 +359,7 @@ class AlertDialog extends StatelessWidget {
   final String title;
   final Widget? trailing;
   final Widget? child;
+  final bool centerTitle;
 
   /// Text buttons, laid out as an iOS alert lays out its own: the last one
   /// is the default action and is filled, and the first one, the cancel action
@@ -375,6 +376,7 @@ class AlertDialog extends StatelessWidget {
   const AlertDialog({
     super.key,
     required this.title,
+    this.centerTitle = false,
     this.trailing,
     this.actions,
     this.child,
@@ -499,7 +501,7 @@ class AlertDialog extends StatelessWidget {
 
   Widget _buildTitle() {
     final trailing = this.trailing;
-    if (!hasFields) {
+    if (!hasFields && !centerTitle) {
       return trailing == null
           ? Text(title)
           : Row(

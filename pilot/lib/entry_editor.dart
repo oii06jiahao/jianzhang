@@ -20,6 +20,9 @@ class EntryEditor extends StatefulWidget {
     required this.storage,
     required this.entry,
     required this.initialDraft,
+    required this.manageAccounts,
+    required this.configureAa,
+    required this.showAa,
     required this.onDraft,
     required this.onUpdated,
   });
@@ -28,6 +31,9 @@ class EntryEditor extends StatefulWidget {
   final LedgerStorage storage;
   final Record? entry;
   final Record? initialDraft;
+  final Future<Ledger?> Function(BuildContext) manageAccounts;
+  final Future<bool> Function(BuildContext, Record) configureAa;
+  final Future<Ledger?> Function(BuildContext, int) showAa;
   final ValueChanged<Record?> onDraft;
   final ValueChanged<Ledger> onUpdated;
 
@@ -49,12 +55,19 @@ class _EntryEditorState extends State<EntryEditor> {
       _ledger.rows('categories').where((row) => row['type'] == _type);
   Map<String, String> get _accounts => _ledger.names('accounts');
   bool get _isTransfer => _type == 'transfer';
+  bool get _linkedAa =>
+      widget.entry?['aaSettlement'] != null ||
+      widget.entry?['aaAdvance'] != null;
 
   @override
   void initState() {
     super.initState();
     final entry = widget.entry;
-    final draft = widget.initialDraft ?? entry ?? const <String, dynamic>{};
+    final draft =
+        widget.initialDraft ??
+        entry ??
+        _ledger.book['entryDefaults'] as Record? ??
+        const <String, dynamic>{};
     _type = draft['type'] as String? ?? 'expense';
     _accountId = draft['account'] as String? ?? '';
     _categoryId = draft['category'] as String? ?? '';
@@ -121,6 +134,16 @@ class _EntryEditorState extends State<EntryEditor> {
 
   Future<void> _save() async {
     if (_saving) return;
+    if (_isTransfer && _accounts.length < 2) {
+      final add = await chooseAction<bool>(
+        context,
+        title: '还需要一个账户',
+        detail: '转账需要不同的转出账户和转入账户。添加后可回来继续填写，本次输入会保留。',
+        actions: const [(false, '继续编辑'), (true, '去添加')],
+      );
+      if (add == true && mounted) await _manageAccounts();
+      return;
+    }
     setState(() {
       _saving = true;
       _error = null;
@@ -135,6 +158,8 @@ class _EntryEditorState extends State<EntryEditor> {
       widget.onDraft(null);
       FocusScope.of(context).unfocus();
       setState(() => _saved = true);
+      if (widget.entry == null && updated.changed)
+        widget.storage.playEntrySound();
       await Future<void>.delayed(const Duration(milliseconds: 460));
       if (mounted) Navigator.of(context).pop();
     } catch (error) {
@@ -145,6 +170,37 @@ class _EntryEditorState extends State<EntryEditor> {
         });
       }
     }
+  }
+
+  Future<void> _manageAccounts() async {
+    FocusScope.of(context).unfocus();
+    final current = await widget.manageAccounts(context);
+    if (!mounted || current == null || current.fault) return;
+    _change(() => _ledger = current);
+  }
+
+  Future<void> _configureAa() async {
+    FocusScope.of(context).unfocus();
+    final saved = await widget.configureAa(context, _draft());
+    if (!mounted || !saved) return;
+    widget.onDraft(null);
+    Navigator.of(context).pop();
+  }
+
+  Future<void> _showAa(int id) async {
+    FocusScope.of(context).unfocus();
+    final updated = await widget.showAa(context, id);
+    if (!mounted || updated == null || updated.fault) return;
+    final entry = recordAt(updated.rows('entries'), widget.entry?['id']);
+    if (entry == null) {
+      Navigator.of(context).pop();
+      return;
+    }
+    _change(() {
+      _ledger = updated;
+      _day = entry['date'] as String;
+      _amount.text = amountText(entry['cents'] as int);
+    });
   }
 
   Future<void> _selectDay() async {
@@ -255,8 +311,15 @@ class _EntryEditorState extends State<EntryEditor> {
   @override
   Widget build(BuildContext context) {
     final color = prism.Theme.of(context).colorScheme;
+    final aaId = widget.entry == null
+        ? null
+        : _ledger.aaOrigin(widget.entry!)?.singleId;
     return EditorPage(
-      title: widget.entry == null ? '记一笔' : '编辑账目',
+      title: _linkedAa
+          ? (widget.entry?['aaAdvance'] != null ? 'AA 垫付账目' : 'AA 结清账目')
+          : widget.entry == null
+          ? '记一笔'
+          : '编辑账目',
       submit: _save,
       saving: _saving,
       saved: _saved,
@@ -271,7 +334,7 @@ class _EntryEditorState extends State<EntryEditor> {
                 _note,
                 key: const ValueKey('entry-note'),
                 limit: 240,
-                action: _presets(),
+                action: _linkedAa ? null : _presets(),
                 onChanged: (_) => widget.onDraft(_draft()),
               ),
             ),
@@ -281,7 +344,8 @@ class _EntryEditorState extends State<EntryEditor> {
                 _amount,
                 key: const ValueKey('entry-amount'),
                 amount: true,
-                action: _amountType(),
+                readOnly: _linkedAa,
+                action: _linkedAa ? null : _amountType(),
                 onChanged: (_) => widget.onDraft(_draft()),
               ),
             ),
@@ -291,7 +355,17 @@ class _EntryEditorState extends State<EntryEditor> {
         roundedGroup(context, [
           if (!_isTransfer) _categoryMenu(),
           _accountMenu(target: false),
-          if (_isTransfer) _accountMenu(target: true),
+          if (_isTransfer)
+            if (_accounts.length >= 2)
+              _accountMenu(target: true)
+            else
+              rowAction(
+                title: '添加转入账户',
+                subtitle: '转账需要两个账户',
+                leading: const GlyphIcon(LedgerIcons.plus, size: 18),
+                trailing: const GlyphIcon(LedgerIcons.right, size: 13),
+                onTap: _manageAccounts,
+              ),
           rowAction(
             title: '日期',
             leading: const GlyphIcon(LedgerIcons.calendar, size: 20),
@@ -300,11 +374,26 @@ class _EntryEditorState extends State<EntryEditor> {
               spacing: 5,
               children: [
                 Text(_day),
-                const GlyphIcon(LedgerIcons.right, size: 13),
+                if (!_linkedAa) const GlyphIcon(LedgerIcons.right, size: 13),
               ],
             ),
-            onTap: _selectDay,
+            onTap: _linkedAa ? null : _selectDay,
           ),
+          if (aaId != null)
+            rowAction(
+              title: '查看 AA 明细',
+              leading: const GlyphIcon(LedgerIcons.aa, size: 20),
+              onTap: () => _showAa(aaId),
+            )
+          else if (!_linkedAa &&
+              _type == 'expense' &&
+              widget.entry?['auto'] == null &&
+              (widget.entry == null || widget.entry?['type'] == 'expense'))
+            rowAction(
+              title: 'AA 分摊',
+              leading: const GlyphIcon(LedgerIcons.aa, size: 20),
+              onTap: _configureAa,
+            ),
         ]),
         if (_error case final String error)
           Padding(

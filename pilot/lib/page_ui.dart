@@ -15,6 +15,7 @@ import 'package:prism_ui/icons/icons.dart';
 import 'package:prism_ui/prism_ui.dart' as prism;
 
 import 'ledger.dart';
+import 'ledger_colors.dart';
 import 'ledger_icons.dart';
 import 'upstream/scaffold.dart' as upstream;
 
@@ -28,6 +29,8 @@ class HeaderLabel extends StatelessWidget {
     required this.glyph,
     this.status = '',
     this.statusGlyph,
+    this.statusColor,
+    this.statusGlyphColor,
     this.onStatusTap,
   });
 
@@ -35,13 +38,15 @@ class HeaderLabel extends StatelessWidget {
   final Glyph glyph;
   final String status;
   final Glyph? statusGlyph;
+  final Color? statusColor;
+  final Color? statusGlyphColor;
   final VoidCallback? onStatusTap;
 
   @override
   Widget build(BuildContext context) => Row(
     spacing: 9,
     children: [
-      GlyphIcon(glyph, size: 22),
+      GlyphIcon(glyph, size: 22, fill: 0),
       Flexible(
         child: Column(
           mainAxisSize: MainAxisSize.min,
@@ -56,7 +61,12 @@ class HeaderLabel extends StatelessWidget {
                   spacing: 3,
                   children: [
                     if (statusGlyph case final glyph?)
-                      GlyphIcon(glyph, size: 12),
+                      GlyphIcon(
+                        glyph,
+                        size: 13,
+                        fill: 0,
+                        color: statusGlyphColor,
+                      ),
                     Flexible(
                       child: Text(
                         status,
@@ -64,9 +74,11 @@ class HeaderLabel extends StatelessWidget {
                         overflow: TextOverflow.ellipsis,
                         style: TextStyle(
                           fontSize: 11,
-                          color: prism.Theme.of(context)
-                              .colorScheme
-                              .onSurfaceVariant,
+                          color:
+                              statusColor ??
+                              prism.Theme.of(context)
+                                  .colorScheme
+                                  .onSurfaceVariant,
                         ),
                       ),
                     ),
@@ -83,24 +95,47 @@ class HeaderLabel extends StatelessWidget {
 Color cardFill(BuildContext context) =>
     prism.SurfaceLevel.card.colorOf(prism.Theme.of(context).colorScheme);
 
+Widget amountTextWidget(BuildContext context, int cents, {String? type}) =>
+    Text(moneyText(cents), style: TextStyle(color: amountColor(context, type)));
+
 Widget rowAction({
   required String title,
   String? subtitle,
   Widget? leading,
   Widget? trailing,
   VoidCallback? onTap,
-}) => prism.PressRegion(
-  onTap: onTap,
-  overlay: prism.PressRegion.pressOverlay,
-  child: prism.ListRow(
+}) {
+  final row = prism.ListRow(
     leading: leading,
     title: Text(title, maxLines: 2, overflow: TextOverflow.ellipsis),
-    subtitle: subtitle == null
-        ? null
-        : Text(subtitle, maxLines: 2, overflow: TextOverflow.ellipsis),
+    subtitle: subtitle == null ? null : rowSubtitle(subtitle),
     trailing:
         trailing ??
         (onTap == null ? null : const GlyphIcon(LedgerIcons.right, size: 14)),
+  );
+  return onTap == null
+      ? row
+      : prism.PressRegion(
+          onTap: onTap,
+          overlay: prism.PressRegion.pressOverlay,
+          child: row,
+        );
+}
+
+Widget rowSubtitle(String text, {int maxLines = 2}) => Builder(
+  builder: (context) => Text(
+    text,
+    maxLines: maxLines,
+    overflow: TextOverflow.ellipsis,
+    style: TextStyle(
+      fontSize: 12,
+      height: 1.3,
+      color: Color.lerp(
+        prism.Theme.of(context).colorScheme.onSurfaceVariant,
+        cardFill(context),
+        .20,
+      ),
+    ),
   ),
 );
 
@@ -165,48 +200,72 @@ class _InsetLinePainter extends CustomPainter {
       old.color != color || old.inset != inset;
 }
 
-Widget section(BuildContext context, String title, List<Widget> rows) =>
-    Padding(
-      padding: const EdgeInsets.only(bottom: 16),
-      child: Column(
-        crossAxisAlignment: CrossAxisAlignment.stretch,
-        children: [
-          Padding(
-            padding: const EdgeInsets.fromLTRB(6, 4, 6, 8),
-            child: Text(
-              title,
-              style: TextStyle(
-                color: prism.Theme.of(context).colorScheme.onSurfaceVariant,
-                fontWeight: FontWeight.w600,
-              ),
-            ),
-          ),
-          roundedGroup(context, rows),
-        ],
-      ),
-    );
+Widget section(
+  BuildContext context,
+  String title,
+  List<Widget> rows, {
+  Widget? headingAction,
+}) {
+  final heading = Text(
+    title,
+    style: TextStyle(
+      color: prism.Theme.of(context).colorScheme.onSurfaceVariant,
+      fontWeight: FontWeight.w600,
+    ),
+  );
+  return Padding(
+    padding: const EdgeInsets.only(bottom: 16),
+    child: Column(
+      crossAxisAlignment: CrossAxisAlignment.stretch,
+      children: [
+        Padding(
+          padding: const EdgeInsets.fromLTRB(6, 4, 6, 8),
+          child: headingAction == null
+              ? heading
+              : Row(
+                  spacing: 4,
+                  children: [
+                    Flexible(child: heading),
+                    headingAction,
+                  ],
+                ),
+        ),
+        roundedGroup(context, rows),
+      ],
+    ),
+  );
+}
 
 Widget swipeRemove(
   BuildContext context, {
   required Key key,
   required Widget child,
   required Future<void> Function()? remove,
-}) =>
-    _SwipeRow(key: key, remove: remove, fill: cardFill(context), child: child);
+  (String, VoidCallback)? startAction,
+  int? startProgress,
+}) => _SwipeRow(
+  key: key,
+  remove: remove,
+  startAction: startAction,
+  startProgress: startProgress,
+  fill: cardFill(context),
+  child: child,
+);
 
-/// Reveals a delete action instead of removing on a swipe.
-///
-/// A horizontal drag only opens the row; the delete action stays a separate
-/// tap, so a fast or short swipe can never erase a record by itself.
+/// Reveals row actions for a separate tap.
 class _SwipeRow extends StatefulWidget {
   const _SwipeRow({
     super.key,
     required this.remove,
+    this.startAction,
+    this.startProgress,
     required this.fill,
     required this.child,
   });
 
   final Future<void> Function()? remove;
+  final (String, VoidCallback)? startAction;
+  final int? startProgress;
   final Color fill;
   final Widget child;
 
@@ -217,10 +276,13 @@ class _SwipeRow extends StatefulWidget {
 class _SwipeRowState extends State<_SwipeRow>
     with SingleTickerProviderStateMixin {
   static const _actionWidth = 88.0;
+  static const _revealThreshold = .65;
 
   late final AnimationController _slide = AnimationController(
     vsync: this,
     duration: const Duration(milliseconds: 180),
+    lowerBound: -1,
+    value: 0,
   );
   var _removing = false;
 
@@ -231,16 +293,26 @@ class _SwipeRowState extends State<_SwipeRow>
   }
 
   void _drag(DragUpdateDetails details) {
-    final delta = details.primaryDelta;
-    if (delta == null || widget.remove == null) return;
-    _slide.value = (_slide.value - delta / _actionWidth).clamp(0, 1);
+    _slide.value = (_slide.value + (details.primaryDelta ?? 0) / _actionWidth)
+        .clamp(
+          widget.remove == null ? 0.0 : -1.0,
+          widget.startAction == null ? 0.0 : 1.0,
+        );
   }
 
   void _settle(DragEndDetails details) {
-    if (widget.remove == null) return;
     final velocity = details.primaryVelocity ?? 0;
-    final open = _slide.value > .28 || velocity < -420;
-    _slide.animateTo(open ? 1 : 0, curve: Curves.easeOutCubic);
+    final value = _slide.value;
+    final dual = widget.remove != null && widget.startAction != null;
+    final deleting = dual
+        ? value <= -_revealThreshold
+        : (value < -.28 || velocity < -420) && velocity <= 420;
+    final open = deleting && widget.remove != null
+        ? -1.0
+        : value >= _revealThreshold && widget.startAction != null
+        ? 1.0
+        : 0.0;
+    _slide.animateTo(open, curve: Curves.easeOutCubic);
   }
 
   Future<void> _remove() async {
@@ -259,22 +331,35 @@ class _SwipeRowState extends State<_SwipeRow>
   @override
   Widget build(BuildContext context) {
     final color = prism.Theme.of(context).colorScheme;
-    final enabled = widget.remove != null;
+    final enabled = widget.remove != null || widget.startAction != null;
     return GestureDetector(
       onHorizontalDragUpdate: enabled ? _drag : null,
       onHorizontalDragEnd: enabled ? _settle : null,
+      onHorizontalDragCancel: enabled
+          ? () => _slide.animateTo(0, curve: Curves.easeOutCubic)
+          : null,
       child: AnimatedBuilder(
         animation: _slide,
         builder: (context, _) {
-          final open = _slide.value >= .02;
+          final open = _slide.value.abs() >= .02;
+          final deleting = _slide.value <= 0;
+          final start = widget.startAction;
+          final progress = deleting ? null : widget.startProgress;
+          final foreground = deleting
+              ? color.onErrorContainer
+              : color.onPrimaryContainer;
           return Stack(
             clipBehavior: Clip.hardEdge,
             children: [
               Positioned.fill(
                 child: ColoredBox(
-                  color: color.errorContainer,
+                  color: deleting
+                      ? color.errorContainer
+                      : color.primaryContainer,
                   child: Align(
-                    alignment: AlignmentDirectional.centerEnd,
+                    alignment: deleting
+                        ? Alignment.centerRight
+                        : Alignment.centerLeft,
                     child: SizedBox(
                       width: _actionWidth,
                       child: IgnorePointer(
@@ -282,21 +367,43 @@ class _SwipeRowState extends State<_SwipeRow>
                         child: ExcludeSemantics(
                           excluding: !open,
                           child: prism.PressRegion(
-                            onTap: _remove,
+                            onTap: deleting
+                                ? _remove
+                                : start == null
+                                ? null
+                                : () {
+                                    _slide.animateTo(
+                                      0,
+                                      curve: Curves.easeOutCubic,
+                                    );
+                                    start.$2();
+                                  },
                             overlay: prism.PressRegion.pressOverlay,
                             child: Column(
                               mainAxisAlignment: MainAxisAlignment.center,
                               spacing: 3,
                               children: [
-                                GlyphIcon(
-                                  LedgerIcons.trash,
-                                  size: 19,
-                                  color: color.onErrorContainer,
-                                ),
+                                if (progress == null)
+                                  GlyphIcon(
+                                    deleting
+                                        ? LedgerIcons.trash
+                                        : LedgerIcons.check,
+                                    size: 19,
+                                    color: foreground,
+                                  ),
+                                if (progress != null)
+                                  Text(
+                                    '$progress%',
+                                    style: TextStyle(
+                                      color: foreground,
+                                      fontSize: 16,
+                                      fontWeight: FontWeight.w600,
+                                    ),
+                                  ),
                                 Text(
-                                  '删除',
+                                  deleting ? '删除' : start?.$1 ?? '',
                                   style: TextStyle(
-                                    color: color.onErrorContainer,
+                                    color: foreground,
                                     fontSize: 11,
                                     fontWeight: FontWeight.w600,
                                   ),
@@ -311,7 +418,7 @@ class _SwipeRowState extends State<_SwipeRow>
                 ),
               ),
               Transform.translate(
-                offset: Offset(-_actionWidth * _slide.value, 0),
+                offset: Offset(_actionWidth * _slide.value, 0),
                 child: ColoredBox(color: widget.fill, child: widget.child),
               ),
             ],
@@ -347,21 +454,29 @@ Future<void> removeWithUndo(
   try {
     final next = await session.mutate(operation, data);
     if (next?.changed != true) return;
-    banner?.show(
-      '$label · 点击撤销',
-      onTap: () async {
-        try {
-          final restored = await session.mutate('undo', next?.undoToken);
-          if (restored != null)
-            banner.show(restored.changed ? '已撤销' : '无法撤销此操作');
-        } catch (error) {
-          banner.show(errorText(error), level: prism.BannerLevel.error);
-        }
-      },
-    );
+    noticeUndo(banner, session, next!, label);
   } catch (error) {
     banner?.show(errorText(error), level: prism.BannerLevel.error);
   }
+}
+
+void noticeUndo(
+  prism.BannerHostState? banner,
+  LedgerSession session,
+  Ledger result,
+  String label,
+) {
+  banner?.show(
+    '$label · 点击撤销',
+    onTap: () async {
+      try {
+        final restored = await session.mutate('undo', result.undoToken);
+        if (restored != null) banner.show(restored.changed ? '已撤销' : '无法撤销此操作');
+      } catch (error) {
+        banner.show(errorText(error), level: prism.BannerLevel.error);
+      }
+    },
+  );
 }
 
 class DetailPage extends StatelessWidget {
@@ -580,13 +695,14 @@ class _SaveMorphButtonState extends State<SaveMorphButton>
 Future<Object?> showEditor(
   BuildContext context, {
   required String title,
+  String label = '保存',
   required Widget Function(BuildContext, VoidCallback) fields,
   required Future<Object?> Function() save,
   VoidCallback? dispose,
 }) {
   final route = editorRoute<Object?>(
     context,
-    (_) => _Editor(title: title, fields: fields, save: save),
+    (_) => _Editor(title: title, label: label, fields: fields, save: save),
   );
   final opened = Navigator.of(context).push(route);
   if (dispose != null) route.completed.whenComplete(dispose);
@@ -596,10 +712,12 @@ Future<Object?> showEditor(
 class _Editor extends StatefulWidget {
   const _Editor({
     required this.title,
+    required this.label,
     required this.fields,
     required this.save,
   });
   final String title;
+  final String label;
   final Widget Function(BuildContext, VoidCallback) fields;
   final Future<Object?> Function() save;
 
@@ -640,6 +758,7 @@ class _EditorState extends State<_Editor> {
   @override
   Widget build(BuildContext context) => EditorPage(
     title: widget.title,
+    label: widget.label,
     saving: saving,
     saved: saved,
     submit: submit,
@@ -675,15 +794,21 @@ Widget field(
   int limit = 40,
 }) => Padding(
   padding: const EdgeInsets.only(bottom: 8),
-  child: prism.TextField(
-    controller: controller,
-    minLines: lines,
-    maxLines: lines,
-    keyboardType: amount
-        ? const TextInputType.numberWithOptions(decimal: true, signed: true)
-        : null,
-    decoration: prism.InputDecoration(hintText: label),
-    inputFormatters: [LengthLimitingTextInputFormatter(limit)],
+  child: Semantics(
+    label: label,
+    child: prism.TextField(
+      controller: controller,
+      minLines: lines,
+      maxLines: lines,
+      keyboardType: amount
+          ? const TextInputType.numberWithOptions(decimal: true, signed: true)
+          : null,
+      decoration: prism.InputDecoration(
+        labelText: label,
+        contentPadding: const EdgeInsets.symmetric(horizontal: 12, vertical: 8),
+      ),
+      inputFormatters: [LengthLimitingTextInputFormatter(limit)],
+    ),
   ),
 );
 
@@ -692,6 +817,8 @@ Widget compactFormField(
   TextEditingController controller, {
   Key? key,
   bool amount = false,
+  bool readOnly = false,
+  bool floatingLabel = true,
   int limit = 40,
   Widget? action,
   ValueChanged<String>? onChanged,
@@ -700,6 +827,7 @@ Widget compactFormField(
   child: prism.TextField(
     key: key,
     controller: controller,
+    readOnly: readOnly,
     keyboardType: amount
         ? const TextInputType.numberWithOptions(decimal: true)
         : null,
@@ -710,7 +838,8 @@ Widget compactFormField(
     style: amount ? const TextStyle(fontWeight: FontWeight.w600) : null,
     onChanged: onChanged,
     decoration: prism.InputDecoration(
-      hintText: label,
+      labelText: floatingLabel ? label : null,
+      hintText: floatingLabel ? null : label,
       prefixText: amount ? '¥ ' : null,
       contentPadding: const EdgeInsets.symmetric(horizontal: 12, vertical: 8),
       constraints: const BoxConstraints(minHeight: 48),
@@ -734,6 +863,12 @@ Widget optionMenu({
   prism.PopupPlacement placement = prism.PopupPlacement.overAnchorEnd,
 }) => prism.PopupAnchor(
   placement: placement,
+  onOpen: () {
+    final focus = FocusManager.instance.primaryFocus;
+    if (focus?.context?.findAncestorWidgetOfExactType<EditableText>() != null) {
+      focus!.unfocus();
+    }
+  },
   targetBuilder: (open) {
     final onPressed = enabled ? open : null;
     return prism.TonalButtonGroup(
@@ -744,7 +879,12 @@ Widget optionMenu({
             constraints: const BoxConstraints(minWidth: 72, maxWidth: 156),
             child: prism.FilledButton.icon(
               icon: GlyphIcon(glyph, fill: 1),
-              label: Text(label, maxLines: 1, overflow: TextOverflow.ellipsis),
+              label: Text(
+                label,
+                maxLines: 1,
+                overflow: TextOverflow.ellipsis,
+                style: const TextStyle(fontWeight: FontWeight.w400),
+              ),
               onPressed: onPressed,
             ),
           )
@@ -810,6 +950,30 @@ Future<bool?> confirm(
       submit: () => Navigator.of(page).pop(true),
       children: [
         Padding(padding: const EdgeInsets.all(8), child: Text(detail)),
+      ],
+    ),
+  ),
+);
+
+Future<T?> chooseAction<T>(
+  BuildContext context, {
+  required String title,
+  required String detail,
+  required List<(T, String)> actions,
+  bool destructive = false,
+}) => prism.showFloatingDialog<T>(
+  context: context,
+  child: Builder(
+    builder: (dialog) => prism.AlertDialog(
+      title: title,
+      child: Text(detail, textAlign: TextAlign.center),
+      destructive: destructive,
+      actions: [
+        for (final (value, label) in actions)
+          prism.TextButton(
+            onPressed: () => Navigator.of(dialog).pop(value),
+            child: Text(label),
+          ),
       ],
     ),
   ),

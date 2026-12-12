@@ -4,6 +4,107 @@ import 'package:flutter/services.dart';
 import 'package:flutter/foundation.dart';
 
 typedef Record = Map<String, dynamic>;
+typedef ArchiveGroup = ({
+  (String, Object) key,
+  String title,
+  List<Record> rows,
+});
+typedef AaOrigin = ({
+  String label,
+  String group,
+  String title,
+  int? singleId,
+  String billTitle,
+  String? billDate,
+});
+
+class AaProgress {
+  const AaProgress(this.pending, this.settled);
+  final int pending;
+  final int settled;
+  bool get isSettled => pending == 0;
+  int get percent => isSettled ? 100 : settled * 100 ~/ (settled + pending);
+}
+
+class AaDisplay {
+  const AaDisplay([this.data = const {}]);
+  final Record data;
+  String get titleMode => data['titleMode'] as String? ?? 'ledger';
+  String get dateMode => data['dateMode'] as String? ?? 'none';
+  String get groupMode => data['groupMode'] as String? ?? 'cash';
+  bool get showOrigin => data['showOrigin'] as bool? ?? true;
+
+  String titleFor(AaOrigin origin, Record entry, String fallback) {
+    final note = (entry['note'] as String).trim();
+    return switch (titleMode) {
+      'bill' => origin.billTitle,
+      'flow' =>
+        entry['aaAdvance'] != null ? '垫付 · ${origin.billTitle}' : origin.title,
+      _ =>
+        note.isEmpty ||
+                (entry['aaSettlement'] != null && note.startsWith('AA 结清 · '))
+            ? origin.title
+            : fallback,
+    };
+  }
+
+  String? subtitleFor(AaOrigin origin, Record entry) {
+    final showBillDate =
+        origin.billDate != null &&
+        (dateMode == 'bill' ||
+            (dateMode == 'both' && origin.billDate != entry['date']));
+    final parts = [
+      if (showOrigin)
+        origin.singleId == null
+            ? '${origin.label} · ${origin.group}'
+            : origin.label,
+      if (dateMode == 'cash' || dateMode == 'both') '入账 ${entry['date']}',
+      if (showBillDate) '原账 ${origin.billDate}',
+    ];
+    return parts.isEmpty ? null : parts.join(' · ');
+  }
+
+  String archiveDate(Record entry, AaOrigin? origin) =>
+      (groupMode == 'billDate' ? origin?.billDate : null) ??
+      entry['date'] as String;
+
+  List<ArchiveGroup> archiveGroups(
+    Iterable<Record> rows,
+    AaOrigin? Function(Record) originFor,
+  ) {
+    final dated = [for (final row in rows) (row: row, origin: originFor(row))]
+      ..sort((a, b) {
+        final order = archiveDate(
+          b.row,
+          b.origin,
+        ).compareTo(archiveDate(a.row, a.origin));
+        if (order != 0) return order;
+        final cashOrder = (b.row['date'] as String).compareTo(
+          a.row['date'] as String,
+        );
+        return cashOrder == 0
+            ? (b.row['id'] as int).compareTo(a.row['id'] as int)
+            : cashOrder;
+      });
+    final groups = <(String, Object), ArchiveGroup>{};
+    for (final item in dated) {
+      final origin = item.origin;
+      final aaId = groupMode == 'bill' ? origin?.singleId : null;
+      final day = archiveDate(item.row, origin);
+      final (String, Object) key = aaId == null ? ('day', day) : ('aa', aaId);
+      final group = groups.putIfAbsent(
+        key,
+        () => (
+          key: key,
+          title: aaId == null ? day : 'AA · ${origin!.billTitle}',
+          rows: <Record>[],
+        ),
+      );
+      group.rows.add(item.row);
+    }
+    return groups.values.toList();
+  }
+}
 
 const typeNames = {'expense': '支出', 'income': '收入', 'transfer': '转账'};
 
@@ -27,12 +128,23 @@ Record? recordAt(Iterable<Record> list, Object? id) =>
 class Ledger {
   Ledger(Record result)
     : book = result['book'] as Record,
+      _aaProgress = result['aaProgress'] as Record? ?? const {},
       fault = result['fault'] == true,
       changed = result['changed'] == true,
       undoToken = result['undoToken'] as int?;
 
   final Record book;
+  late final String entriesSnapshot = jsonEncode(book['entries'] ?? const []);
+  final Record _aaProgress;
   final bool fault;
+  late final aaDisplay = AaDisplay(book['aaDisplay'] as Record? ?? const {});
+  AaProgress? aaProgress(int id) {
+    final row = _aaProgress['$id'] as Record?;
+    return row == null
+        ? null
+        : AaProgress(row['pending'] as int, row['settled'] as int);
+  }
+
   final bool changed;
   final int? undoToken;
 
@@ -64,16 +176,85 @@ class Ledger {
     for (final row in rows(key)) row['id'] as String: row['name'] as String,
   };
 
-  List<Record> search(String month, String type, String query) {
+  late final _aaIds = {for (final row in rows('aaEntries')) row['id'] as int};
+  late final _aaCategories = {
+    for (final row in rows('entries'))
+      if (row['aaAdvance'] != null) row['aaAdvance']: row['category'] as String,
+  };
+  String? aaCategory(Record bill) =>
+      (bill['category'] as String?) ?? _aaCategories[bill['id']];
+
+  int? _singleAaId(Record group) {
+    final id = group['id'] as int;
+    return _aaIds.contains(id) ? id : null;
+  }
+
+  late final Map<int, AaOrigin> _aaOrigins = {
+    for (final group in [...rows('groups'), ...rows('aaEntries')]) ...{
+      for (final bill in records(group['bills']))
+        if (bill['advanceMember'] != null)
+          bill['id'] as int: (
+            label: 'AA 垫付',
+            group: (group['sourceName'] ?? group['name']) as String,
+            title: bill['title'] as String,
+            billTitle: bill['title'] as String,
+            billDate: bill['date'] as String?,
+            singleId: _singleAaId(group),
+          ),
+      for (final payment in records(group['settled']))
+        if (payment['selfId'] != null)
+          payment['id'] as int: (
+            label: 'AA 结清',
+            group: (group['sourceName'] ?? group['name']) as String,
+            title: _settlementTitle(group, payment),
+            billTitle:
+                (recordAt(
+                          records(group['bills']),
+                          payment['billId'],
+                        )?['title'] ??
+                        group['name'])
+                    as String,
+            billDate:
+                recordAt(records(group['bills']), payment['billId'])?['date']
+                    as String?,
+            singleId: _singleAaId(group),
+          ),
+    },
+  };
+
+  static String _settlementTitle(Record group, Record payment) {
+    final outgoing = payment['selfId'] == payment['from'];
+    final other = recordAt(
+      records(group['members']),
+      payment[outgoing ? 'to' : 'from'],
+    );
+    return outgoing
+        ? '结清付给${other?['name'] ?? '成员'}'
+        : '收到${other?['name'] ?? '成员'}结清';
+  }
+
+  AaOrigin? aaOrigin(Record entry) =>
+      _aaOrigins[entry['aaAdvance'] ?? entry['aaSettlement']];
+
+  List<Record> search(
+    String month,
+    String type,
+    String query, {
+    bool useArchiveDate = false,
+  }) {
     final accounts = names('accounts');
     final categories = names('categories');
     final needle = query.trim().toLowerCase();
     final found = rows('entries').where((entry) {
-      if (month.isNotEmpty && !(entry['date'] as String).startsWith(month)) {
+      final date = useArchiveDate
+          ? aaDisplay.archiveDate(entry, aaOrigin(entry))
+          : entry['date'] as String;
+      if (month.isNotEmpty && !date.startsWith(month)) {
         return false;
       }
       if (type.isNotEmpty && entry['type'] != type) return false;
       final cents = entry['cents'] as int;
+      final aa = aaOrigin(entry);
       return needle.isEmpty ||
           [
             entry['note'] as String?,
@@ -84,6 +265,11 @@ class Ledger {
             accounts[entry['to']],
             categories[entry['category']],
             typeNames[entry['type']],
+            aa?.label,
+            aa?.group,
+            aa?.title,
+            aa?.billTitle,
+            aa?.billDate,
           ].whereType<String>().any(
             (value) => value.toLowerCase().contains(needle),
           );
@@ -116,6 +302,16 @@ class LedgerStorage {
   Future<String?> readBackup() => channel.invokeMethod<String>('readBackup');
   Future<bool?> writeBackup(String content) =>
       channel.invokeMethod<bool>('writeBackup', content);
+
+  Future<void> playEntrySound() async {
+    try {
+      await channel.invokeMethod<void>('playEntrySound');
+    } on PlatformException {
+      // Sound is optional after the ledger has saved successfully.
+    } on MissingPluginException {
+      // Audio feedback is provided by the Android host.
+    }
+  }
 }
 
 class LedgerSession extends ValueNotifier<Ledger?> {

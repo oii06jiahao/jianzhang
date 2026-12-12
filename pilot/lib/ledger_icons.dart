@@ -7,6 +7,13 @@ abstract final class LedgerIcons {
     GlyphPath('M8.5 4v16M12 8.5h4m-4 3.5h4m-4 3.5h2.5', role: GlyphRole.line),
   ]);
   static const stats = Glyph([GlyphPath('M4 19.5h16M7 16v-4m5 4V7m5 9V4')]);
+  static const person = Glyph([
+    GlyphCircle(12, 7.5, 3.5, role: GlyphRole.line),
+    GlyphPath(
+      'M5 20v-1.5a5 5 0 0 1 5-5h4a5 5 0 0 1 5 5V20',
+      role: GlyphRole.line,
+    ),
+  ]);
   static const aa = Glyph([
     GlyphCircle(9, 8, 3),
     GlyphPath(
@@ -19,9 +26,14 @@ abstract final class LedgerIcons {
     GlyphCircle(15, 17, 2),
   ]);
   static const info = Glyph([
-    GlyphCircle(12, 12, 8),
-    GlyphPath('M12 11v5'),
-    GlyphCircle(12, 8, 1),
+    GlyphCircle(12, 12, 8, role: GlyphRole.line),
+    GlyphPath('M12 11v5', role: GlyphRole.line),
+    GlyphCircle(12, 8, 0.9, role: GlyphRole.line, solid: true),
+  ]);
+  static const alert = Glyph([
+    GlyphCircle(12, 12, 8, role: GlyphRole.line),
+    GlyphPath('M12 7.5v5', role: GlyphRole.line),
+    GlyphCircle(12, 15.9, .9, role: GlyphRole.line, solid: true),
   ]);
   static const plus = Glyph([GlyphPath('M5 12h14M12 5v14')]);
   static const right = Glyph([
@@ -37,6 +49,11 @@ abstract final class LedgerIcons {
   ]);
   static const receipt = Glyph([
     GlyphPath('M6 3.5h12v17l-3-2-3 2-3-2-3 2zM9 8h6m-6 4h6m-6 4h3'),
+  ]);
+  static const scan = Glyph([
+    GlyphPath(
+      'M8 4H5a1 1 0 0 0-1 1v3m12-4h3a1 1 0 0 1 1 1v3M4 16v3a1 1 0 0 0 1 1h3m12-4v3a1 1 0 0 1-1 1h-3M8 10h8m-8 4h5',
+    ),
   ]);
   static const income = Glyph([GlyphPath('M12 4v12m-4-4 4 4 4-4M5 20h14')]);
   static const expense = Glyph([GlyphPath('M12 20V8m-4 4 4-4 4 4M5 4h14')]);
@@ -86,8 +103,8 @@ abstract final class LedgerIcons {
     GlyphPath('M12 8.5v7m-3.5-3.5h7'),
   ]);
   static const clock = Glyph([
-    GlyphCircle(12, 12, 8),
-    GlyphPath('M12 7v5l3 2'),
+    GlyphCircle(12, 12, 8, role: GlyphRole.line),
+    GlyphPath('M12 7v5l3 2', role: GlyphRole.line),
   ]);
   static const archive = Glyph([GlyphPath('M4 5h16v4H4zM6 9v10h12V9m-8 4h4')]);
   static const check = Glyph([GlyphPath('m5 12 5 5L19 8')]);
@@ -113,7 +130,7 @@ abstract final class LedgerIcons {
     ),
   ]);
   static const sun = Glyph([
-    GlyphCircle(12, 12, 4),
+    GlyphCircle(12, 12, 4, role: GlyphRole.line),
     GlyphPath(
       'M12 2v2m0 16v2M2 12h2m16 0h2M5 5l1.4 1.4m11.2 11.2L19 19M5 19l1.4-1.4M17.6 6.4 19 5',
     ),
@@ -203,6 +220,22 @@ abstract final class LedgerIcons {
   static const grid = Glyph([
     GlyphPath('M4 4h7v7H4zM13 4h7v7h-7zM4 13h7v7H4zM13 13h7v7h-7z'),
   ]);
+  static const service = Glyph([
+    GlyphPath('M7 14a5 5 0 1 1 10 0m-12 1h14M9 18h6m-3-12V4'),
+  ]);
+  static const utility = Glyph([
+    GlyphBox(5, 3.5, 19, 20.5, 3),
+    GlyphPath('m13.5 7-4 5h5l-4 5'),
+  ]);
+  static const shield = Glyph([
+    GlyphPath('m12 3 7 3v5c0 4.6-2.6 8-7 10-4.4-2-7-5.4-7-10V6zM9 12l2 2 4-4'),
+  ]);
+  static const refund = Glyph([
+    GlyphPath('M9 6 5 10l4 4M5 10h9a4 4 0 0 1 0 8h-4'),
+  ]);
+  static const storefront = Glyph([
+    GlyphPath('M5 11v8h14v-8M3.5 9l2-4h13l2 4v2H3.5zM10 19v-4h4v4'),
+  ]);
 
   static Glyph category(String id) => switch (id) {
     'e0' => food,
@@ -220,11 +253,21 @@ abstract final class LedgerIcons {
     'e13' => dumbbell,
     'e14' => device,
     'e15' => paw,
+    'e16' => service,
+    'e17' => utility,
+    'e18' => shield,
+    'e19' => heart,
+    'e20' => gift,
+    'e21' => refund,
     'i0' => salary,
     'i1' => award,
     'i3' => sideJob,
     'i4' => trend,
     'i5' => gift,
+    'i6' || 'i8' => storefront,
+    'i7' => transfer,
+    'i9' => refund,
+    'i10' => person,
     _ => other,
   };
 }

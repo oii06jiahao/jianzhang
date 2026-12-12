@@ -1,3 +1,5 @@
+import 'dart:ui' show ClipOp;
+
 import 'package:flutter/foundation.dart' show defaultTargetPlatform;
 import 'package:flutter/gestures.dart'
     show DragStartBehavior, PointerDeviceKind;
@@ -32,6 +34,7 @@ typedef InputCounterWidgetBuilder =
 
 class InputDecoration {
   const InputDecoration({
+    this.labelText,
     this.hint,
     this.hintText,
     this.hintStyle,
@@ -80,7 +83,8 @@ class InputDecoration {
     this.hoverColor,
     this.border = const NoInputBorder(),
     this.enabled = true,
-  }) : helperText = null,
+  }) : labelText = null,
+       helperText = null,
        error = null,
        errorText = null,
        errorStyle = null,
@@ -108,6 +112,7 @@ class InputDecoration {
        errorBorder = null,
        focusedErrorBorder = null;
 
+  final String? labelText;
   final Widget? hint;
   final String? hintText;
   final TextStyle? hintStyle;
@@ -148,6 +153,7 @@ class InputDecoration {
   final bool enabled;
 
   InputDecoration copyWith({
+    String? labelText,
     Widget? hint,
     String? hintText,
     TextStyle? hintStyle,
@@ -186,6 +192,7 @@ class InputDecoration {
     bool? enabled,
   }) {
     return InputDecoration(
+      labelText: labelText ?? this.labelText,
       hint: hint ?? this.hint,
       hintText: hintText ?? this.hintText,
       hintStyle: hintStyle ?? this.hintStyle,
@@ -473,8 +480,38 @@ class InputDecorator extends StatelessWidget {
     final prefixIcon = decoration.prefixIcon;
     final suffixIcon = decoration.suffixIcon;
     final iconColor = _iconColor(context, decoration);
+    final start =
+        (direction == TextDirection.ltr ? padding.left : padding.right) +
+        inputGap;
+    final end =
+        (direction == TextDirection.ltr ? padding.right : padding.left) +
+        inputGap;
+    final placeholder = _placeholderStyle(context, decoration);
+    final label = decoration.labelText;
     final field = _Container(
       border: border,
+      label: label == null
+          ? null
+          : (
+              text: label,
+              floating: isFocused || !isEmpty,
+              rest: placeholder,
+              caption: AppTextStyle.caption2
+                  .of(context)
+                  .copyWith(
+                    color: isFocused ? colorScheme.primary : placeholder.color,
+                  ),
+              start: prefixIcon == null
+                  ? start
+                  : (decoration.prefixIconConstraints?.minWidth ??
+                            _minFieldHeight) +
+                        _iconToInputGap,
+              end: suffixIcon == null
+                  ? end
+                  : (decoration.suffixIconConstraints?.minWidth ??
+                            _minFieldHeight) +
+                        _iconToInputGap,
+            ),
       fill: filled
           ? decoration.fillColor ?? colorScheme.surfaceContainerHighest
           : null,
@@ -504,18 +541,8 @@ class InputDecorator extends StatelessWidget {
             Expanded(
               child: Padding(
                 padding: EdgeInsetsDirectional.only(
-                  start: prefixIcon != null
-                      ? _iconToInputGap
-                      : (direction == TextDirection.ltr
-                                ? padding.left
-                                : padding.right) +
-                            inputGap,
-                  end: suffixIcon != null
-                      ? _iconToInputGap
-                      : (direction == TextDirection.ltr
-                                ? padding.right
-                                : padding.left) +
-                            inputGap,
+                  start: prefixIcon != null ? _iconToInputGap : start,
+                  end: suffixIcon != null ? _iconToInputGap : end,
                   top: top < 0 ? 0 : top,
                   bottom: bottom < 0 ? 0 : bottom,
                 ),
@@ -552,14 +579,23 @@ class InputDecorator extends StatelessWidget {
         : ConstrainedBox(constraints: constraints, child: body);
   }
 
-  Widget _input(BuildContext context, InputDecoration decoration) {
+  TextStyle _placeholderStyle(
+    BuildContext context,
+    InputDecoration decoration,
+  ) {
     final colorScheme = context.colorScheme;
-    final style = AppTextStyle.body.of(context).merge(baseStyle);
-    final variant = style.copyWith(
-      color: decoration.enabled
-          ? colorScheme.onSurfaceVariant
-          : colorScheme.onSurface.withValues(alpha: 0.38),
-    );
+    return AppTextStyle.body
+        .of(context)
+        .merge(baseStyle)
+        .copyWith(
+          color: decoration.enabled
+              ? colorScheme.onSurfaceVariant
+              : colorScheme.onSurface.withValues(alpha: 0.38),
+        );
+  }
+
+  Widget _input(BuildContext context, InputDecoration decoration) {
+    final variant = _placeholderStyle(context, decoration);
     final hintWidget =
         decoration.hint ??
         (decoration.hintText == null
@@ -596,20 +632,19 @@ class InputDecorator extends StatelessWidget {
               ?child,
             ],
           );
-    if (prefix == null && suffix == null) {
-      return content;
-    }
-    return Row(
-      crossAxisAlignment: expands
-          ? CrossAxisAlignment.stretch
-          : CrossAxisAlignment.baseline,
-      textBaseline: TextBaseline.alphabetic,
-      children: [
-        ?prefix,
-        Expanded(child: content),
-        ?suffix,
-      ],
-    );
+    return prefix == null && suffix == null
+        ? content
+        : Row(
+            crossAxisAlignment: expands
+                ? CrossAxisAlignment.stretch
+                : CrossAxisAlignment.baseline,
+            textBaseline: TextBaseline.alphabetic,
+            children: [
+              ?prefix,
+              Expanded(child: content),
+              ?suffix,
+            ],
+          );
   }
 
   Widget? _subtext(
@@ -745,30 +780,110 @@ class _Container extends StatelessWidget {
     required this.border,
     required this.fill,
     required this.hover,
+    this.label,
     required this.child,
   });
 
   final InputBorder border;
   final Color? fill;
   final Color? hover;
+  final ({
+    String text,
+    bool floating,
+    TextStyle rest,
+    TextStyle caption,
+    double start,
+    double end,
+  })?
+  label;
   final Widget child;
 
   @override
   Widget build(BuildContext context) {
-    return TweenAnimationBuilder<ShapeBorder?>(
-      tween: _BorderTween(end: border),
+    final direction = Directionality.of(context);
+    Widget paintBorder(Widget child, {Rect? gap}) =>
+        TweenAnimationBuilder<ShapeBorder?>(
+          tween: _BorderTween(end: border),
+          duration: context.motionDuration(_borderDuration),
+          curve: Curves.fastOutSlowIn,
+          builder: (context, value, child) => CustomPaint(
+            painter: _ContainerPainter(
+              border: value ?? border,
+              fill: fill,
+              hover: hover,
+              textDirection: direction,
+              gap: gap,
+            ),
+            child: child,
+          ),
+          child: child,
+        );
+    final label = this.label;
+    if (label == null) return paintBorder(child);
+    return TweenAnimationBuilder<double>(
+      tween: Tween(end: label.floating ? 1 : 0),
       duration: context.motionDuration(_borderDuration),
-      curve: Curves.fastOutSlowIn,
-      builder: (context, value, child) => CustomPaint(
-        painter: _ContainerPainter(
-          border: value ?? border,
-          fill: fill,
-          hover: hover,
-          textDirection: Directionality.of(context),
-        ),
-        child: child,
-      ),
+      curve: Curves.easeOutCubic,
       child: child,
+      builder: (context, progress, input) => LayoutBuilder(
+        builder: (context, constraints) {
+          final style = TextStyle.lerp(label.rest, label.caption, progress)!;
+          final maxWidth = (constraints.maxWidth - label.start - label.end)
+              .clamp(0.0, double.infinity);
+          Rect? gap;
+          if (border.isOutline && progress > 0 && maxWidth > 0) {
+            final measure = TextPainter(
+              text: TextSpan(
+                text: label.text,
+                style: DefaultTextStyle.of(context).style.merge(style),
+              ),
+              textDirection: direction,
+              textScaler: MediaQuery.textScalerOf(context),
+              maxLines: 1,
+              ellipsis: '…',
+            )..layout(maxWidth: maxWidth);
+            const inset = 4.0;
+            final start = direction == TextDirection.ltr
+                ? label.start
+                : constraints.maxWidth - label.start - measure.width;
+            final width = (measure.width + inset * 2) * progress;
+            final center = start + measure.width / 2;
+            gap = Rect.fromLTWH(center - width / 2, -4, width, 8);
+            measure.dispose();
+          }
+          return paintBorder(
+            Stack(
+              clipBehavior: Clip.none,
+              children: [
+                input!,
+                PositionedDirectional(
+                  start: label.start,
+                  end: label.end,
+                  top: 0,
+                  bottom: 0,
+                  child: IgnorePointer(
+                    child: ExcludeSemantics(
+                      child: Align(
+                        alignment: AlignmentDirectional(-1, -progress),
+                        child: FractionalTranslation(
+                          translation: Offset(0, -progress / 2),
+                          child: Text(
+                            label.text,
+                            style: style,
+                            maxLines: 1,
+                            overflow: TextOverflow.ellipsis,
+                          ),
+                        ),
+                      ),
+                    ),
+                  ),
+                ),
+              ],
+            ),
+            gap: gap,
+          );
+        },
+      ),
     );
   }
 }
@@ -779,12 +894,14 @@ class _ContainerPainter extends CustomPainter {
     required this.fill,
     required this.hover,
     required this.textDirection,
+    this.gap,
   });
 
   final ShapeBorder border;
   final Color? fill;
   final Color? hover;
   final TextDirection textDirection;
+  final Rect? gap;
 
   @override
   void paint(Canvas canvas, Size size) {
@@ -799,7 +916,12 @@ class _ContainerPainter extends CustomPainter {
         textDirection: textDirection,
       );
     }
+    if (gap != null) {
+      canvas.save();
+      canvas.clipRect(gap!, clipOp: ClipOp.difference);
+    }
     border.paint(canvas, rect, textDirection: textDirection);
+    if (gap != null) canvas.restore();
   }
 
   @override
@@ -807,6 +929,7 @@ class _ContainerPainter extends CustomPainter {
       oldDelegate.border != border ||
       oldDelegate.fill != fill ||
       oldDelegate.hover != hover ||
+      oldDelegate.gap != gap ||
       oldDelegate.textDirection != textDirection;
 }
 

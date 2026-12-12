@@ -5,10 +5,12 @@ import 'package:flutter_localizations/flutter_localizations.dart';
 import 'package:prism_ui/icons/icons.dart';
 import 'package:prism_ui/prism_ui.dart' as prism;
 
+import 'about_page.dart';
 import 'account_icons.dart';
 import 'budget_status.dart';
 import 'entry_editor.dart';
 import 'ledger.dart';
+import 'ledger_colors.dart';
 import 'ledger_icons.dart';
 import 'page_ui.dart';
 import 'statistics.dart';
@@ -58,7 +60,15 @@ class JianzhangApp extends StatelessWidget {
           return prism.ViewScope(
             size: size,
             isMobile: size.width < 600,
-            child: child!,
+            child: Actions(
+              actions: {
+                EditableTextTapOutsideIntent:
+                    CallbackAction<EditableTextTapOutsideIntent>(
+                      onInvoke: (intent) => intent.focusNode.unfocus(),
+                    ),
+              },
+              child: child!,
+            ),
           );
         },
         home: const LedgerPage(),
@@ -88,6 +98,8 @@ class _LedgerPageState extends State<LedgerPage> with WidgetsBindingObserver {
   final _scaffold = GlobalKey<upstream.ScaffoldState>();
   final _scroll = ScrollController();
   final _drafts = <int?, Record>{};
+  var _entryPosition = const Offset(1, 1);
+  var _entryPositionChanged = false;
   Ledger? get _ledger => _session.value;
   String? _loadError;
   var _month = thisMonth;
@@ -95,6 +107,8 @@ class _LedgerPageState extends State<LedgerPage> with WidgetsBindingObserver {
   var _query = '';
   var _editing = false;
   var _tab = 0;
+  String? _lastStatisticsEntries;
+  var _rollStatisticsSummary = false;
 
   @override
   void initState() {
@@ -105,6 +119,7 @@ class _LedgerPageState extends State<LedgerPage> with WidgetsBindingObserver {
     _reload();
     _restoreGlass();
     _restoreAppearance();
+    _restoreEntryPosition();
   }
 
   Future<void> _restoreGlass() async {
@@ -147,7 +162,7 @@ class _LedgerPageState extends State<LedgerPage> with WidgetsBindingObserver {
 
   Future<void> _reload() async {
     try {
-      final ledger = await _session.mutate('load');
+      final ledger = await _session.mutate('openBook');
       if (mounted && ledger != null) setState(() => _loadError = null);
     } catch (error) {
       if (mounted) setState(() => _loadError = errorText(error));
@@ -159,67 +174,40 @@ class _LedgerPageState extends State<LedgerPage> with WidgetsBindingObserver {
     if (_scroll.hasClients) _scroll.jumpTo(0);
   }
 
-  Widget _entryTool(BuildContext context, Ledger? ledger) {
-    final scheme = prism.Theme.of(context).colorScheme;
-    final enabled = ledger != null && !ledger.fault && !_session.busy;
-    return Semantics(
-      button: true,
-      enabled: enabled,
-      label: '记一笔',
-      child: prism.PressRegion(
-        onTap: enabled ? () => _edit(null) : null,
-        shape: prism.AppShape.circle,
-        fill: enabled ? scheme.primary : scheme.surfaceContainerHighest,
-        overlay: prism.PressRegion.pressOverlay,
-        child: Center(
-          child: GlyphIcon(
-            LedgerIcons.plus,
-            size: 26,
-            color: enabled ? scheme.onPrimary : scheme.onSurfaceVariant,
+  Future<void> _restoreEntryPosition() async {
+    try {
+      final saved = (await _storage.request('getEntryPosition'))['data'];
+      if (mounted &&
+          !_entryPositionChanged &&
+          saved is List &&
+          saved.length == 2 &&
+          saved.every((item) => item is num && item >= 0 && item <= 1)) {
+        setState(
+          () => _entryPosition = Offset(
+            (saved[0] as num).toDouble(),
+            (saved[1] as num).toDouble(),
           ),
-        ),
-      ),
-    );
+        );
+      }
+    } catch (_) {
+      // The tool defaults to the bottom right.
+    }
+  }
+
+  Future<void> _moveEntryButton(Offset position) async {
+    _entryPositionChanged = true;
+    setState(() => _entryPosition = position);
+    try {
+      await _storage.request('setEntryPosition', [position.dx, position.dy]);
+    } catch (_) {
+      if (mounted) notice(context, '悬浮球位置未保存', error: true);
+    }
   }
 
   void _openAbout() {
     _scaffold.currentState?.handleExitSearching();
     Navigator.of(context).push(
-      editorRoute<void>(
-        context,
-        (_) => DetailPage(
-          title: '关于简账',
-          children: [
-            roundedGroup(context, [
-              rowAction(
-                title: '版本',
-                subtitle: 'Flutter 试点',
-                leading: const GlyphIcon(LedgerIcons.info, size: 21),
-                trailing: const Text('1.28.0'),
-              ),
-              rowAction(
-                title: '账本',
-                subtitle: '本机 JSON · 原子写入 · 可导出备份',
-                leading: const GlyphIcon(LedgerIcons.receipt, size: 21),
-              ),
-              rowAction(
-                title: '界面组件',
-                subtitle: 'prism_ui · GPL-3.0',
-                leading: const GlyphIcon(LedgerIcons.grid, size: 21),
-              ),
-            ]),
-            const SizedBox(height: 14),
-            const Padding(
-              padding: EdgeInsets.symmetric(horizontal: 4),
-              child: Text(
-                '简账把账目保存在本机，不联网、不上传。'
-                '导出备份会生成一个 JSON 文件，可在新设备上恢复。',
-                style: TextStyle(height: 1.6),
-              ),
-            ),
-          ],
-        ),
-      ),
+      editorRoute<void>(context, (_) => const AboutPage(version: '1.41.0')),
     );
   }
 
@@ -238,6 +226,16 @@ class _LedgerPageState extends State<LedgerPage> with WidgetsBindingObserver {
             storage: _storage,
             entry: entry,
             initialDraft: _drafts[id],
+            configureAa: (page, draft) =>
+                editAaEntry(page, _session, draft: draft, sourceId: id),
+            showAa: (page, aaId) async {
+              await openAaEntry(page, _session, aaId);
+              return _ledger;
+            },
+            manageAccounts: (page) async {
+              await openSettings(page, _session, 'accounts');
+              return _ledger;
+            },
             onDraft: (draft) {
               if (draft == null)
                 _drafts.remove(id);
@@ -265,6 +263,14 @@ class _LedgerPageState extends State<LedgerPage> with WidgetsBindingObserver {
     final id = entry['id'] as int;
     final note = (entry['note'] as String).trim();
     final category = categories[entry['category']] ?? typeNames[type]!;
+    final aa = _ledger?.aaOrigin(entry);
+    final fallback = note.isEmpty ? category : note;
+    final title = aa == null
+        ? fallback
+        : _ledger!.aaDisplay.titleFor(aa, entry, fallback);
+    final subtitle = aa == null
+        ? null
+        : _ledger!.aaDisplay.subtitleFor(aa, entry);
     final account = accounts[entry['account']] ?? '';
     final target = accounts[entry['to']];
     final accountId = entry['account'] as String;
@@ -277,7 +283,7 @@ class _LedgerPageState extends State<LedgerPage> with WidgetsBindingObserver {
     return swipeRemove(
       context,
       key: ValueKey(id),
-      remove: _ledger?.fault == true || _editing
+      remove: _ledger?.fault == true || _editing || aa != null
           ? null
           : () => removeWithUndo(context, _session, 'remove', id, '已删除'),
       child: prism.PressRegion(
@@ -285,16 +291,17 @@ class _LedgerPageState extends State<LedgerPage> with WidgetsBindingObserver {
         overlay: prism.PressRegion.focusOverlay,
         child: prism.ListRow(
           leading: GlyphIcon(
-            transfer
+            aa != null
+                ? LedgerIcons.aa
+                : transfer
                 ? LedgerIcons.transfer
                 : LedgerIcons.category(entry['category'] as String? ?? ''),
             size: 21,
           ),
-          title: Text(
-            note.isEmpty ? category : note,
-            maxLines: 1,
-            overflow: TextOverflow.ellipsis,
-          ),
+          title: Text(title, maxLines: 1, overflow: TextOverflow.ellipsis),
+          subtitle: subtitle == null
+              ? null
+              : rowSubtitle(subtitle, maxLines: 2),
           trailing: Row(
             mainAxisSize: MainAxisSize.min,
             spacing: 8,
@@ -306,6 +313,7 @@ class _LedgerPageState extends State<LedgerPage> with WidgetsBindingObserver {
                   child: Text(
                     '$sign¥${amountText(entry['cents'] as int)}',
                     maxLines: 1,
+                    style: TextStyle(color: amountColor(context, type)),
                   ),
                 ),
               ),
@@ -339,7 +347,10 @@ class _LedgerPageState extends State<LedgerPage> with WidgetsBindingObserver {
       months.add(dateKey(DateTime(now.year, now.month - n)).substring(0, 7));
     }
     for (final entry in ledger?.rows('entries') ?? <Record>[]) {
-      months.add((entry['date'] as String).substring(0, 7));
+      final day = _tab == 0
+          ? ledger!.aaDisplay.archiveDate(entry, ledger.aaOrigin(entry))
+          : entry['date'] as String;
+      months.add(day.substring(0, 7));
     }
     final ordered = months.toList()..sort((a, b) => b.compareTo(a));
     return optionMenu(
@@ -360,7 +371,19 @@ class _LedgerPageState extends State<LedgerPage> with WidgetsBindingObserver {
   void _selectPage(int index) {
     if (index == _tab) return;
     _scaffold.currentState?.handleExitSearching();
-    setState(() => _tab = index);
+    setState(() {
+      if (index == 1) {
+        final ledger = _ledger;
+        if (ledger != null && !ledger.fault) {
+          final entries = ledger.entriesSnapshot;
+          _rollStatisticsSummary = entries != _lastStatisticsEntries;
+          _lastStatisticsEntries = entries;
+        } else {
+          _rollStatisticsSummary = false;
+        }
+      }
+      _tab = index;
+    });
   }
 
   Widget _title(Ledger? ledger, int count) {
@@ -368,6 +391,9 @@ class _LedgerPageState extends State<LedgerPage> with WidgetsBindingObserver {
     final budget = status?['mode'] == 'medal' && ledger?.fault == false
         ? BudgetStatus.forMonth(ledger!, DateTime.now())
         : null;
+    final medalColor = budget == null
+        ? null
+        : budgetStandingColor(context, budget.standing);
     final period = _month == thisMonth
         ? '本月'
         : _month.isEmpty
@@ -384,7 +410,7 @@ class _LedgerPageState extends State<LedgerPage> with WidgetsBindingObserver {
                 0 => '$period · $count 笔账目',
                 1 =>
                   '$period · ${ledger.search(_month, 'expense', '').map((item) => item['category']).toSet().length} 类支出',
-                2 => '${ledger.rows('groups').length} 个账单组',
+                2 => '${ledger.rows('aaEntries').length} 笔 AA 账目',
                 _ =>
                   '${ledger.rows('accounts').length} 个账户 · ${ledger.rows('categories').length} 个分类',
               },
@@ -396,9 +422,13 @@ class _LedgerPageState extends State<LedgerPage> with WidgetsBindingObserver {
       statusGlyph: switch (status?['mode']) {
         'custom' => statusIcons[status?['icon']] ?? LedgerIcons.spark,
         'medal' when budget?.standing.level != null => LedgerIcons.medal,
-        'medal' when budget != null => LedgerIcons.stats,
+        'medal' when budget != null => LedgerIcons.info,
         _ => null,
       },
+      statusColor: status?['mode'] == 'custom'
+          ? statusTextColor(context, status?['color'])
+          : medalColor,
+      statusGlyphColor: medalColor,
       onStatusTap: () => openSettings(context, _session, 'status'),
     );
   }
@@ -406,15 +436,19 @@ class _LedgerPageState extends State<LedgerPage> with WidgetsBindingObserver {
   @override
   Widget build(BuildContext context) {
     final ledger = _ledger;
-    final rows = ledger?.search(_month, _type, _query) ?? [];
-    final count = ledger?.search(_month, '', '').length ?? 0;
+    final rows = _tab == 0
+        ? ledger?.search(_month, _type, _query, useArchiveDate: true) ??
+              const <Record>[]
+        : const <Record>[];
+    final count = _tab == 0
+        ? ledger?.search(_month, '', '', useArchiveDate: true).length ?? 0
+        : 0;
     final accounts = ledger?.names('accounts') ?? {};
     final categories = ledger?.names('categories') ?? {};
     final theme = prism.Theme.of(context).colorScheme;
-    final dates = <String, List<Record>>{};
-    for (final row in rows) {
-      (dates[row['date'] as String] ??= []).add(row);
-    }
+    final archives =
+        ledger?.aaDisplay.archiveGroups(rows, ledger.aaOrigin) ??
+        const <ArchiveGroup>[];
     final dock = prism.NavigationDock(
       destinations: [
         for (final (index, title) in _pages.indexed)
@@ -422,9 +456,10 @@ class _LedgerPageState extends State<LedgerPage> with WidgetsBindingObserver {
       ],
       selectedIndex: _tab,
       onSelected: _selectPage,
-      trailing: _tab == 0 ? _entryTool(context, ledger) : null,
     );
-    return upstream.Scaffold(
+    final dockInset = prism.NavigationDock.insetOf(context);
+    final keyboard = MediaQuery.viewInsetsOf(context).bottom > 0;
+    final scaffold = upstream.Scaffold(
       key: _scaffold,
       titleWidget: _title(ledger, count),
       toolbarHeight: 72,
@@ -445,31 +480,35 @@ class _LedgerPageState extends State<LedgerPage> with WidgetsBindingObserver {
           ? null
           : Padding(
               padding: const EdgeInsets.fromLTRB(16, 0, 16, 8),
-              child: Row(
-                children: [
-                  _period(ledger),
-                  const SizedBox(width: 12),
-                  if (_tab == 0)
-                    Expanded(
-                      child: prism.SegmentedControl<String>(
-                        key: const ValueKey('entry-type-filter'),
-                        segments: const [
-                          ('', '全部'),
-                          ('expense', '支出'),
-                          ('income', '收入'),
-                        ],
-                        value: _type,
-                        pressLook: prism.PressLook.none,
-                        onChanged: (value) =>
-                            _changeFilter(() => _type = value),
+              child: SizedBox(
+                key: const ValueKey('ledger-calendar-row'),
+                height: 44,
+                child: Row(
+                  children: [
+                    _period(ledger),
+                    const SizedBox(width: 12),
+                    if (_tab == 0)
+                      Expanded(
+                        child: prism.SegmentedControl<String>(
+                          key: const ValueKey('entry-type-filter'),
+                          segments: const [
+                            ('', '全部'),
+                            ('expense', '支出'),
+                            ('income', '收入'),
+                          ],
+                          value: _type,
+                          pressLook: prism.PressLook.none,
+                          onChanged: (value) =>
+                              _changeFilter(() => _type = value),
+                        ),
                       ),
-                    ),
-                ],
+                  ],
+                ),
               ),
             ),
       foot: dock,
-      footInset: prism.NavigationDock.insetOf(context),
-      footHidden: _editing || MediaQuery.viewInsetsOf(context).bottom > 0,
+      footInset: dockInset,
+      footHidden: _editing || keyboard,
       body: prism.PageTransitionSwitcher(
         transitionBuilder: (child, enter, exit) => prism.FadeThroughTransition(
           animation: enter,
@@ -512,12 +551,12 @@ class _LedgerPageState extends State<LedgerPage> with WidgetsBindingObserver {
                             ),
                           ),
                         ),
-                      for (final day in dates.entries) ...[
+                      for (final group in archives) ...[
                         SliverToBoxAdapter(
                           child: Padding(
                             padding: const EdgeInsets.fromLTRB(22, 12, 22, 6),
                             child: Text(
-                              day.key,
+                              group.title,
                               style: TextStyle(
                                 color: theme.onSurfaceVariant,
                                 fontSize: 12,
@@ -528,7 +567,14 @@ class _LedgerPageState extends State<LedgerPage> with WidgetsBindingObserver {
                         SliverPadding(
                           padding: const EdgeInsets.symmetric(horizontal: 16),
                           sliver: DecoratedSliver(
-                            key: ValueKey(('day', day.key)),
+                            key: switch (group.key) {
+                              ('day', final String day) => ValueKey((
+                                'day',
+                                day,
+                              )),
+                              ('aa', final int id) => ValueKey(('aa', id)),
+                              _ => ValueKey(group.key),
+                            },
                             decoration: ShapeDecoration(
                               color: cardFill(context),
                               shape: RoundedSuperellipseBorder(
@@ -536,27 +582,27 @@ class _LedgerPageState extends State<LedgerPage> with WidgetsBindingObserver {
                               ),
                             ),
                             sliver: SliverList.builder(
-                              itemCount: day.value.length,
+                              itemCount: group.rows.length,
                               findChildIndexCallback: (key) {
-                                final index = day.value.indexWhere(
+                                final index = group.rows.indexWhere(
                                   (row) => ValueKey(row['id']) == key,
                                 );
                                 return index < 0 ? null : index;
                               },
                               itemBuilder: (_, index) => ClipRSuperellipse(
-                                key: ValueKey(day.value[index]['id']),
+                                key: ValueKey(group.rows[index]['id']),
                                 borderRadius: BorderRadius.vertical(
                                   top: index == 0
                                       ? const Radius.circular(22)
                                       : Radius.zero,
-                                  bottom: index == day.value.length - 1
+                                  bottom: index == group.rows.length - 1
                                       ? const Radius.circular(22)
                                       : Radius.zero,
                                 ),
                                 child: RowLine(
                                   show: index > 0,
                                   child: _row(
-                                    day.value[index],
+                                    group.rows[index],
                                     accounts,
                                     categories,
                                   ),
@@ -568,7 +614,8 @@ class _LedgerPageState extends State<LedgerPage> with WidgetsBindingObserver {
                       ],
                       SliverToBoxAdapter(
                         child: SizedBox(
-                          height: prism.NavigationDock.insetOf(context) + 8,
+                          height:
+                              dockInset + prism.FloatingDockButton.extent + 16,
                         ),
                       ),
                     ],
@@ -578,13 +625,40 @@ class _LedgerPageState extends State<LedgerPage> with WidgetsBindingObserver {
         ),
       ),
     );
+    final safe = MediaQuery.paddingOf(context);
+    return Stack(
+      fit: StackFit.expand,
+      children: [
+        scaffold,
+        if (_tab == 0 && !_editing && !keyboard)
+          Positioned.fill(
+            left: safe.left + 16,
+            right: safe.right + 16,
+            top: safe.top + 126,
+            bottom: dockInset + 12,
+            child: prism.FloatingDockButton(
+              label: '记一笔',
+              glyph: LedgerIcons.plus,
+              position: _entryPosition,
+              onMoved: _moveEntryButton,
+              onPressed: ledger == null || ledger.fault || _session.busy
+                  ? null
+                  : () => _edit(null),
+            ),
+          ),
+      ],
+    );
   }
 
   Widget _otherPage(BuildContext context, Ledger? ledger) {
     final child = ledger == null || ledger.fault
         ? Text(_loadError ?? '无法读取本地账本')
         : switch (_tab) {
-            1 => StatisticsContent(ledger: ledger, month: _month),
+            1 => StatisticsContent(
+              ledger: ledger,
+              month: _month,
+              rollSummary: _rollStatisticsSummary,
+            ),
             2 => SharedContent(session: _session, ledger: ledger),
             _ => SettingsContent(session: _session),
           };
